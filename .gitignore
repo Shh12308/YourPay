@@ -5,3 +5,6 @@ data/
 !.env.example
 npm-debug.log*
 .DS_Store
+
+# Local backup files
+*.backup

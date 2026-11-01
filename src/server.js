@@ -257,10 +257,7 @@ function validEmail(email) {
 }
 
 function validCurrency(currency) {
-  return (
-    typeof currency === "string" &&
-    /^[a-zA-Z]{3}$/.test(currency)
-  );
+  return currency === "gbp";
 }
 
 function validAmount(amount) {
@@ -635,263 +632,40 @@ function checkoutHtml() {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YourPay Checkout</title>
 <style>
-* {
-  box-sizing: border-box;
-}
-
+* { box-sizing: border-box; }
 body {
   margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
   background: #f4f6f8;
   color: #172033;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
-
-.wrap {
-  width: 100%;
-  max-width: 480px;
-  margin: 0 auto;
-  padding: 20px;
-}
-
 .card {
+  width: 100%;
+  max-width: 440px;
+  padding: 32px;
   background: white;
   border: 1px solid #e5e7eb;
   border-radius: 18px;
-  padding: 24px;
   box-shadow: 0 8px 30px rgba(0,0,0,.07);
 }
-
-.logo {
-  font-size: 22px;
-  font-weight: 800;
-  margin-bottom: 24px;
-}
-
-.product {
-  border-bottom: 1px solid #e5e7eb;
-  padding-bottom: 20px;
-  margin-bottom: 20px;
-}
-
-.product-name {
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.price {
-  font-size: 28px;
-  font-weight: 800;
-  margin-top: 8px;
-}
-
-label {
-  display: block;
-  margin-top: 16px;
-  margin-bottom: 7px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-input {
-  width: 100%;
-  padding: 13px;
-  border: 1px solid #d1d5db;
-  border-radius: 10px;
-  font-size: 16px;
-}
-
-.row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-button {
-  width: 100%;
-  border: 0;
-  border-radius: 10px;
-  padding: 15px;
-  margin-top: 22px;
-  background: #111827;
-  color: white;
-  font-size: 16px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-button:disabled {
-  opacity: .6;
-}
-
-.message {
-  margin-top: 16px;
-  padding: 12px;
-  border-radius: 10px;
-  display: none;
-}
-
-.success {
-  display: block;
-  background: #dcfce7;
-  color: #166534;
-}
-
-.error {
-  display: block;
-  background: #fee2e2;
-  color: #991b1b;
-}
-
-.test {
-  margin-top: 18px;
-  padding: 12px;
-  border-radius: 10px;
-  background: #eff6ff;
-  color: #1e40af;
-  font-size: 13px;
-}
-
-@media (max-width: 400px) {
-  .wrap {
-    padding: 12px;
-  }
-
-  .card {
-    padding: 18px;
-  }
-}
+.logo { font-size: 24px; font-weight: 800; }
+h1 { margin-top: 28px; font-size: 22px; }
+p { color: #596579; line-height: 1.6; }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="card">
-    <div class="logo">YourPay</div>
-
-    <div class="product">
-      <div class="product-name">Test Product</div>
-      <div class="price">£10.00</div>
-    </div>
-
-    <form id="paymentForm">
-      <label for="email">Email</label>
-      <input
-        id="email"
-        name="email"
-        type="email"
-        autocomplete="email"
-        placeholder="you@example.com"
-        required
-      >
-
-      <label for="card">Card number</label>
-      <input
-        id="card"
-        name="card"
-        inputmode="numeric"
-        autocomplete="cc-number"
-        maxlength="19"
-        placeholder="4242 4242 4242 4242"
-        required
-      >
-
-      <div class="row">
-        <div>
-          <label for="expiry">Expiry</label>
-          <input
-            id="expiry"
-            name="expiry"
-            inputmode="numeric"
-            autocomplete="cc-exp"
-            maxlength="5"
-            placeholder="12/30"
-            required
-          >
-        </div>
-
-        <div>
-          <label for="cvc">CVC</label>
-          <input
-            id="cvc"
-            name="cvc"
-            inputmode="numeric"
-            autocomplete="cc-csc"
-            maxlength="4"
-            placeholder="123"
-            required
-          >
-        </div>
-      </div>
-
-      <button id="payButton" type="submit">
-        Pay £10.00
-      </button>
-
-      <div id="message" class="message"></div>
-    </form>
-
-    <div class="test">
-      Test mode only. Use card 4242 4242 4242 4242, expiry 12/30 and CVC 123.
-      No real money is moved.
-    </div>
-  </div>
-</div>
-
-<script>
-const form = document.getElementById("paymentForm");
-const button = document.getElementById("payButton");
-const message = document.getElementById("message");
-
-form.addEventListener("submit", async function(event) {
-  event.preventDefault();
-
-  button.disabled = true;
-  button.textContent = "Processing...";
-  message.className = "message";
-  message.textContent = "";
-
-  const payload = {
-    email: document.getElementById("email").value,
-    card: document.getElementById("card").value,
-    expiry: document.getElementById("expiry").value,
-    cvc: document.getElementById("cvc").value
-  };
-
-  try {
-    const response = await fetch("/checkout/pay", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(payload)
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(
-        data &&
-        data.error &&
-        data.error.message
-          ? data.error.message
-          : "Payment failed."
-      );
-    }
-
-    message.className = "message success";
-    message.textContent =
-      "Payment successful. Payment ID: " +
-      data.payment.id;
-
-    form.reset();
-  } catch (error) {
-    message.className = "message error";
-    message.textContent = error.message || "Payment failed.";
-  } finally {
-    button.disabled = false;
-    button.textContent = "Pay £10.00";
-  }
-});
-</script>
+<main class="card">
+  <div class="logo">YourPay</div>
+  <h1>Payments are not available yet</h1>
+  <p>
+    This checkout is being prepared. No payment details should be
+    entered here. Please try again later.
+  </p>
+</main>
 </body>
 </html>`;
 }
@@ -972,13 +746,25 @@ async function handleRequest(req, res) {
     }
 
     if (req.method === "GET" && pathname === "/dashboard") {
+      if (IS_PRODUCTION) {
+        errorResponse(
+          res,
+          requestId,
+          503,
+          "not_implemented",
+          "The dashboard is unavailable until merchant-specific authentication is implemented."
+        );
+        return;
+      }
+
       if (!dashboardAuth(req, res)) {
         return;
       }
 
-      const stats = await db.getStats();
-      const payments = await db.getPayments();
-      const customers = await db.getCustomers();
+      const merchantId = await db.getDefaultMerchantId();
+      const stats = await db.getStats(merchantId);
+      const payments = await db.getPayments(merchantId);
+      const customers = await db.getCustomers(merchantId);
 
       sendHtml(
         res,
@@ -1044,61 +830,12 @@ async function handleRequest(req, res) {
     }
 
     if (req.method === "POST" && pathname === "/checkout/pay") {
-      if (IS_PRODUCTION) {
-        errorResponse(
-          res,
-          requestId,
-          403,
-          "forbidden",
-          "Test checkout is disabled in production."
-        );
-
-        return;
-      }
-
-      if (!isJsonRequest(req)) {
-        errorResponse(
-          res,
-          requestId,
-          415,
-          "invalid_request_error",
-          "Content-Type must be application/json."
-        );
-
-        return;
-      }
-
-      const body = await parseBody(req);
-
-      if (!validEmail(body.email)) {
-        errorResponse(
-          res,
-          requestId,
-          400,
-          "invalid_request_error",
-          "A valid email address is required."
-        );
-
-        return;
-      }
-
-      const payment = await db.addPayment({
-        id: makeId("pi"),
-        amount: 1000,
-        currency: "gbp",
-        status: "succeeded",
-        customerId: null,
-        description: "Test Product",
-        createdAt: new Date().toISOString()
-      });
-
-      sendJson(
+      errorResponse(
         res,
-        201,
-        {
-          payment: payment
-        },
-        requestId
+        requestId,
+        501,
+        "not_implemented",
+        "Checkout is unavailable until a real payment provider is connected."
       );
 
       return;
@@ -1154,6 +891,7 @@ async function handleRequest(req, res) {
 
       const customer = await db.addCustomer({
         id: makeId("cus"),
+        merchantId: apiKey.merchantId,
         email: body.email.trim().toLowerCase(),
         name: body.name ? body.name.trim() : null,
         createdAt: new Date().toISOString()
@@ -1195,7 +933,7 @@ async function handleRequest(req, res) {
 
       const body = await parseBody(req);
 
-      const amount = Number(body.amount);
+      const amount = body.amount;
       const currency = body.currency
         ? String(body.currency).toLowerCase()
         : "gbp";
@@ -1245,7 +983,7 @@ async function handleRequest(req, res) {
       let customerId = body.customer || body.customerId || null;
 
       if (customerId) {
-        const customer = await db.getCustomer(customerId);
+        const customer = await db.getCustomer(customerId, apiKey.merchantId);
 
         if (!customer) {
           errorResponse(
@@ -1262,6 +1000,7 @@ async function handleRequest(req, res) {
 
       const payment = await db.addPayment({
         id: makeId("pi"),
+        merchantId: apiKey.merchantId,
         amount: amount,
         currency: currency,
         status: "pending",
@@ -1298,7 +1037,7 @@ async function handleRequest(req, res) {
         return;
       }
 
-      const payment = await db.getPayment(paymentMatch[1]);
+      const payment = await db.getPayment(paymentMatch[1], apiKey.merchantId);
 
       if (!payment) {
         errorResponse(
@@ -1338,61 +1077,12 @@ async function handleRequest(req, res) {
         return;
       }
 
-      const paymentId = confirmMatch[1];
-      const payment = await db.getPayment(paymentId);
-
-      if (!payment) {
-        errorResponse(
-          res,
-          requestId,
-          404,
-          "resource_missing",
-          "Payment intent not found."
-        );
-
-        return;
-      }
-
-      if (payment.status === "succeeded") {
-        sendJson(
-          res,
-          200,
-          {
-            payment_intent: payment
-          },
-          requestId
-        );
-
-        return;
-      }
-
-      if (payment.status !== "pending") {
-        errorResponse(
-          res,
-          requestId,
-          400,
-          "invalid_request_error",
-          "This payment intent cannot be confirmed."
-        );
-
-        return;
-      }
-
-      const updatedPayment = await db.updatePayment(
-        paymentId,
-        {
-          status: "succeeded",
-          confirmedAt: new Date().toISOString()
-        }
-      );
-
-      sendJson(
+      errorResponse(
         res,
-        200,
-        {
-          payment_intent: updatedPayment
-        },
-        requestId
+        requestId,
+        501,
+        "not_implemented",
+        "Payment confirmation is unavailable until a payment provider is connected."
       );
 
       return;

@@ -543,8 +543,10 @@ async function addPayment(payment) {
   const record = {
     id: payment.id || makeId("pi"),
     merchantId: merchantId,
-    amount: Number(payment.amount),
-    currency: String(payment.currency || "gbp").toLowerCase(),
+    amount: payment.amount,
+    currency: payment.currency === undefined
+      ? "gbp"
+      : String(payment.currency).toLowerCase(),
     status: payment.status || "pending",
     customerId: payment.customerId || null,
     description: payment.description || null,
@@ -552,8 +554,16 @@ async function addPayment(payment) {
     confirmedAt: payment.confirmedAt || null
   };
 
-  if (!Number.isSafeInteger(record.amount) || record.amount <= 0) {
-    throw new Error("Payment amount must be a positive safe integer.");
+  if (
+    !Number.isSafeInteger(record.amount) ||
+    record.amount <= 0 ||
+    record.amount > 1000000000
+  ) {
+    throw new Error("Payment amount must be a positive safe integer within the supported limit.");
+  }
+
+  if (record.currency !== "gbp") {
+    throw new Error("Only GBP payments are currently supported.");
   }
 
   if (record.customerId) {
