@@ -1,3 +1,4 @@
+
 {
   "name": "yourpay",
   "version": "1.0.0",
@@ -6,12 +7,18 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node src/server.js"
+    "dev": "node src/server.js",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json"
   },
   "engines": {
     "node": ">=22.0.0 <25.0.0"
   },
   "dependencies": {
     "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "typescript": "^5.7.2"
   }
 }
