@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import jwt from "@fastify/jwt";
 import rateLimit from "@fastify/rate-limit";
 
+import paymentIntentRoutes from "./modules/payment-intents/routes.js";
 import customerRoutes from "./modules/customers/routes.js";
 import apiKeyRoutes from "./modules/api-keys/routes.js";
 import { config } from "./config.js";
@@ -63,6 +64,11 @@ app.register(apiKeyRoutes, {
 // Merchant customer API routes.
 app.register(customerRoutes, {
   prefix: "/v1/customers"
+});
+
+// Merchant payment intent API routes.
+app.register(paymentIntentRoutes, {
+  prefix: "/v1/payment-intents"
 });
 
 let shuttingDown = false;
