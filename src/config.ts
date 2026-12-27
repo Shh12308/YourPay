@@ -9,13 +9,19 @@ const envSchema = z.object({
 
   PORT: z.coerce.number().int().min(1).max(65535).default(4242),
 
-  DATABASE_URL: z
-    .string()
-    .min(1, "DATABASE_URL is required"),
+  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
 
   DATABASE_SSL: z
     .enum(["true", "false"])
-    .default("false")
+    .default("false"),
+
+  JWT_SECRET: z
+    .string()
+    .min(32, "JWT_SECRET must contain at least 32 characters"),
+
+  API_KEY_PEPPER: z
+    .string()
+    .min(32, "API_KEY_PEPPER must contain at least 32 characters")
 });
 
 const result = envSchema.safeParse(process.env);
@@ -30,5 +36,7 @@ export const config = Object.freeze({
   nodeEnv: result.data.NODE_ENV,
   port: result.data.PORT,
   databaseUrl: result.data.DATABASE_URL,
-  databaseSsl: result.data.DATABASE_SSL === "true"
+  databaseSsl: result.data.DATABASE_SSL === "true",
+  jwtSecret: result.data.JWT_SECRET,
+  apiKeyPepper: result.data.API_KEY_PEPPER
 });
