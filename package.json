@@ -18,6 +18,9 @@
     "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {
+    "@fastify/jwt": "^9.1.0",
+    "@fastify/rate-limit": "^10.2.1",
+    "argon2": "^0.44.0",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
     "pg": "^8.16.3",
