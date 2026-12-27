@@ -1,4 +1,3 @@
-
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 
@@ -47,8 +46,8 @@ const paymentIntentRoutes: FastifyPluginAsync = async (app) => {
     try {
       const result = await pool.query(
         `INSERT INTO payment_intents
-          (merchant_id, customer_id, amount, currency, description, metadata)
-         SELECT $1, $2, $3, $4, $5, $6::jsonb
+          (merchant_id, customer_id, amount, currency, description, metadata, mode)
+SELECT $1, $2, $3, $4, $5, $6::jsonb, $7
          WHERE $2::uuid IS NULL
             OR EXISTS (
               SELECT 1
@@ -67,6 +66,7 @@ const paymentIntentRoutes: FastifyPluginAsync = async (app) => {
           created_at AS "createdAt"`,
         [
           apiKey.merchantId,
+          apiKey.mode,
           customerId ?? null,
           amount,
           currency,
@@ -130,9 +130,10 @@ const paymentIntentRoutes: FastifyPluginAsync = async (app) => {
         created_at AS "createdAt"
        FROM payment_intents
        WHERE merchant_id = $1
+  AND mode = $2
        ORDER BY created_at DESC
        LIMIT $2`,
-      [apiKey.merchantId, parsed.data.limit]
+      [apiKey.merchantId, apiKey.mode, parsed.data.limit]
     );
 
     return {
