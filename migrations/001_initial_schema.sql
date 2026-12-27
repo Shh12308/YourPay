@@ -254,14 +254,49 @@ EXECUTE FUNCTION validate_ledger_transaction();
 -- POSTED LEDGER TRANSACTIONS ARE IMMUTABLE
 -- =========================================================
 
-CREATE FUNCTION protect_posted_ledger_transaction()
+CREATE OR REPLACE FUNCTION protect_posted_ledger_entries()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  current_status TEXT;
+  target_transaction_id UUID;
+  target_merchant_id UUID;
 BEGIN
-  IF OLD.status = 'posted' THEN
+  IF TG_OP = 'INSERT' THEN
+    target_transaction_id := NEW.transaction_id;
+    target_merchant_id := NEW.merchant_id;
+
+  ELSIF TG_OP = 'DELETE' THEN
+    target_transaction_id := OLD.transaction_id;
+    target_merchant_id := OLD.merchant_id;
+
+  ELSE
+    -- Ledger entries cannot be moved between transactions or merchants.
+    IF NEW.transaction_id <> OLD.transaction_id
+       OR NEW.merchant_id <> OLD.merchant_id THEN
+      RAISE EXCEPTION
+        'Ledger entries cannot be moved between transactions';
+    END IF;
+
+    target_transaction_id := OLD.transaction_id;
+    target_merchant_id := OLD.merchant_id;
+  END IF;
+
+  SELECT status
+  INTO current_status
+  FROM ledger_transactions
+  WHERE id = target_transaction_id
+    AND merchant_id = target_merchant_id
+  FOR UPDATE;
+
+  IF current_status IS NULL THEN
+    RAISE EXCEPTION 'Ledger transaction not found';
+  END IF;
+
+  IF current_status = 'posted' THEN
     RAISE EXCEPTION
-      'Posted ledger transactions are immutable';
+      'Posted ledger entries are immutable';
   END IF;
 
   IF TG_OP = 'DELETE' THEN
