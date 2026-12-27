@@ -1,3 +1,4 @@
+
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 
@@ -47,7 +48,7 @@ const paymentIntentRoutes: FastifyPluginAsync = async (app) => {
       const result = await pool.query(
         `INSERT INTO payment_intents
           (merchant_id, customer_id, amount, currency, description, metadata, mode)
-SELECT $1, $2, $3, $4, $5, $6::jsonb, $7
+         SELECT $1, $2, $3, $4, $5, $6::jsonb, $7
          WHERE $2::uuid IS NULL
             OR EXISTS (
               SELECT 1
@@ -66,12 +67,12 @@ SELECT $1, $2, $3, $4, $5, $6::jsonb, $7
           created_at AS "createdAt"`,
         [
           apiKey.merchantId,
-          apiKey.mode,
           customerId ?? null,
           amount,
           currency,
           description ?? null,
-          JSON.stringify(metadata)
+          JSON.stringify(metadata),
+          apiKey.mode
         ]
       );
 
@@ -96,7 +97,7 @@ SELECT $1, $2, $3, $4, $5, $6::jsonb, $7
     }
   });
 
-  // List payment intents for the authenticated merchant.
+  // List payment intents for the authenticated merchant and mode.
   app.get("/", async (request, reply) => {
     const apiKey = request.apiKey;
 
@@ -130,10 +131,14 @@ SELECT $1, $2, $3, $4, $5, $6::jsonb, $7
         created_at AS "createdAt"
        FROM payment_intents
        WHERE merchant_id = $1
-  AND mode = $2
+         AND mode = $2
        ORDER BY created_at DESC
-       LIMIT $2`,
-      [apiKey.merchantId, apiKey.mode, parsed.data.limit]
+       LIMIT $3`,
+      [
+        apiKey.merchantId,
+        apiKey.mode,
+        parsed.data.limit
+      ]
     );
 
     return {
@@ -144,7 +149,7 @@ SELECT $1, $2, $3, $4, $5, $6::jsonb, $7
     };
   });
 
-  // Retrieve one payment intent belonging to the merchant.
+  // Retrieve one payment intent belonging to the merchant and mode.
   app.get("/:id", async (request, reply) => {
     const apiKey = request.apiKey;
 
@@ -175,8 +180,13 @@ SELECT $1, $2, $3, $4, $5, $6::jsonb, $7
         created_at AS "createdAt"
        FROM payment_intents
        WHERE id = $1
-         AND merchant_id = $2`,
-      [parsedId.data, apiKey.merchantId]
+         AND merchant_id = $2
+         AND mode = $3`,
+      [
+        parsedId.data,
+        apiKey.merchantId,
+        apiKey.mode
+      ]
     );
 
     if (result.rowCount === 0) {
