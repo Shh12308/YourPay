@@ -1,20 +1,36 @@
 
 import Fastify from "fastify";
+import jwt from "@fastify/jwt";
+import rateLimit from "@fastify/rate-limit";
+
 import { config } from "./config.js";
 import { pool } from "./db/pool.js";
 import { createHealthResponse } from "./modules/health/health.js";
+import authRoutes from "./modules/auth/routes.js";
 
 const app = Fastify({
   logger: true,
   bodyLimit: 1_048_576
 });
 
+// Register authentication and security plugins.
+app.register(jwt, {
+  secret: config.jwtSecret
+});
+
+app.register(rateLimit, {
+  max: 100,
+  timeWindow: "1 minute"
+});
+
+// API information.
 app.get("/", async () => ({
   name: "YourPay API",
   version: "2.0.0",
   status: "running"
 }));
 
+// Health check.
 app.get("/health", async (_request, reply) => {
   try {
     await pool.query("SELECT 1");
@@ -29,6 +45,11 @@ app.get("/health", async (_request, reply) => {
       database: "unavailable"
     });
   }
+});
+
+// Merchant authentication routes.
+app.register(authRoutes, {
+  prefix: "/v1/auth"
 });
 
 let shuttingDown = false;
