@@ -1,5 +1,68 @@
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- Protect posted ledger transactions from modification or deletion.
+CREATE FUNCTION protect_posted_ledger_transaction()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF OLD.status = 'posted' THEN
+    RAISE EXCEPTION 'Posted ledger transactions are immutable';
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER ledger_transaction_immutability
+BEFORE UPDATE OR DELETE ON ledger_transactions
+FOR EACH ROW
+EXECUTE FUNCTION protect_posted_ledger_transaction();
+
+-- Prevent adding, editing or deleting entries in posted transactions.
+CREATE FUNCTION protect_posted_ledger_entries()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  current_status TEXT;
+  target_transaction_id UUID;
+  target_merchant_id UUID;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    target_transaction_id := OLD.transaction_id;
+    target_merchant_id := OLD.merchant_id;
+  ELSE
+    target_transaction_id := NEW.transaction_id;
+    target_merchant_id := NEW.merchant_id;
+  END IF;
+
+  SELECT status INTO current_status
+  FROM ledger_transactions
+  WHERE id = target_transaction_id
+    AND merchant_id = target_merchant_id;
+
+  IF current_status = 'posted' THEN
+    RAISE EXCEPTION 'Posted ledger entries are immutable';
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER ledger_entry_immutability
+BEFORE INSERT OR UPDATE OR DELETE ON ledger_entries
+FOR EACH ROW
+EXECUTE FUNCTION protect_posted_ledger_entries();
+
 
 -- Merchants are the primary tenant boundary.
 CREATE TABLE merchants (
