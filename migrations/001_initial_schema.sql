@@ -1,70 +1,10 @@
 
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
--- Protect posted ledger transactions from modification or deletion.
-CREATE FUNCTION protect_posted_ledger_transaction()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-AS $$
-BEGIN
-  IF OLD.status = 'posted' THEN
-    RAISE EXCEPTION 'Posted ledger transactions are immutable';
-  END IF;
+-- =========================================================
+-- MERCHANTS
+-- =========================================================
 
-  IF TG_OP = 'DELETE' THEN
-    RETURN OLD;
-  END IF;
-
-  RETURN NEW;
-END;
-$$;
-
-CREATE TRIGGER ledger_transaction_immutability
-BEFORE UPDATE OR DELETE ON ledger_transactions
-FOR EACH ROW
-EXECUTE FUNCTION protect_posted_ledger_transaction();
-
--- Prevent adding, editing or deleting entries in posted transactions.
-CREATE FUNCTION protect_posted_ledger_entries()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-AS $$
-DECLARE
-  current_status TEXT;
-  target_transaction_id UUID;
-  target_merchant_id UUID;
-BEGIN
-  IF TG_OP = 'DELETE' THEN
-    target_transaction_id := OLD.transaction_id;
-    target_merchant_id := OLD.merchant_id;
-  ELSE
-    target_transaction_id := NEW.transaction_id;
-    target_merchant_id := NEW.merchant_id;
-  END IF;
-
-  SELECT status INTO current_status
-  FROM ledger_transactions
-  WHERE id = target_transaction_id
-    AND merchant_id = target_merchant_id;
-
-  IF current_status = 'posted' THEN
-    RAISE EXCEPTION 'Posted ledger entries are immutable';
-  END IF;
-
-  IF TG_OP = 'DELETE' THEN
-    RETURN OLD;
-  END IF;
-
-  RETURN NEW;
-END;
-$$;
-
-CREATE TRIGGER ledger_entry_immutability
-BEFORE INSERT OR UPDATE OR DELETE ON ledger_entries
-FOR EACH ROW
-EXECUTE FUNCTION protect_posted_ledger_entries();
-
-
--- Merchants are the primary tenant boundary.
 CREATE TABLE merchants (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL CHECK (length(trim(name)) > 0),
@@ -74,6 +14,10 @@ CREATE TABLE merchants (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- =========================================================
+-- API KEYS
+-- =========================================================
 
 CREATE TABLE api_keys (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -87,7 +31,12 @@ CREATE TABLE api_keys (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX api_keys_merchant_idx ON api_keys(merchant_id);
+CREATE INDEX api_keys_merchant_idx
+  ON api_keys(merchant_id);
+
+-- =========================================================
+-- CUSTOMERS
+-- =========================================================
 
 CREATE TABLE customers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -102,6 +51,10 @@ CREATE TABLE customers (
 CREATE UNIQUE INDEX customers_external_reference_idx
   ON customers(merchant_id, external_reference)
   WHERE external_reference IS NOT NULL;
+
+-- =========================================================
+-- PAYMENT INTENTS
+-- =========================================================
 
 CREATE TABLE payment_intents (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -135,6 +88,10 @@ CREATE INDEX payment_intents_merchant_created_idx
 CREATE INDEX payment_intents_status_idx
   ON payment_intents(merchant_id, status);
 
+-- =========================================================
+-- PAYMENT ATTEMPTS
+-- =========================================================
+
 CREATE TABLE payment_attempts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   merchant_id UUID NOT NULL,
@@ -143,8 +100,12 @@ CREATE TABLE payment_attempts (
   provider_reference TEXT,
   status TEXT NOT NULL DEFAULT 'created'
     CHECK (status IN (
-      'created', 'requires_action', 'authorised',
-      'captured', 'failed', 'cancelled'
+      'created',
+      'requires_action',
+      'authorised',
+      'captured',
+      'failed',
+      'cancelled'
     )),
   failure_code TEXT,
   failure_message TEXT,
@@ -158,20 +119,31 @@ CREATE TABLE payment_attempts (
 CREATE INDEX payment_attempts_intent_idx
   ON payment_attempts(merchant_id, payment_intent_id);
 
--- Ledger accounts hold balances by merchant and currency.
+-- =========================================================
+-- LEDGER ACCOUNTS
+-- =========================================================
+
 CREATE TABLE ledger_accounts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   merchant_id UUID NOT NULL REFERENCES merchants(id),
   name TEXT NOT NULL,
   account_type TEXT NOT NULL
     CHECK (account_type IN (
-      'asset', 'liability', 'equity', 'revenue', 'expense'
+      'asset',
+      'liability',
+      'equity',
+      'revenue',
+      'expense'
     )),
   currency CHAR(3) NOT NULL
     CHECK (currency ~ '^[A-Z]{3}$'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (id, merchant_id, currency)
 );
+
+-- =========================================================
+-- LEDGER TRANSACTIONS
+-- =========================================================
 
 CREATE TABLE ledger_transactions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -189,7 +161,10 @@ CREATE TABLE ledger_transactions (
 CREATE INDEX ledger_transactions_merchant_idx
   ON ledger_transactions(merchant_id, created_at DESC);
 
--- Signed amounts: positive and negative entries must balance per currency.
+-- =========================================================
+-- LEDGER ENTRIES
+-- =========================================================
+
 CREATE TABLE ledger_entries (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   merchant_id UUID NOT NULL,
@@ -199,8 +174,10 @@ CREATE TABLE ledger_entries (
     CHECK (currency ~ '^[A-Z]{3}$'),
   amount_minor BIGINT NOT NULL CHECK (amount_minor <> 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
   FOREIGN KEY (transaction_id, merchant_id)
     REFERENCES ledger_transactions(id, merchant_id),
+
   FOREIGN KEY (account_id, merchant_id, currency)
     REFERENCES ledger_accounts(id, merchant_id, currency)
 );
@@ -211,7 +188,10 @@ CREATE INDEX ledger_entries_transaction_idx
 CREATE INDEX ledger_entries_account_idx
   ON ledger_entries(merchant_id, account_id, created_at);
 
--- Idempotency keys are scoped to a merchant and operation.
+-- =========================================================
+-- IDEMPOTENCY KEYS
+-- =========================================================
+
 CREATE TABLE idempotency_keys (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   merchant_id UUID NOT NULL REFERENCES merchants(id),
@@ -224,40 +204,40 @@ CREATE TABLE idempotency_keys (
   UNIQUE (merchant_id, idempotency_key)
 );
 
--- A journal can only be posted when it balances in every currency.
+-- =========================================================
+-- LEDGER BALANCE VALIDATION
+-- =========================================================
+
 CREATE FUNCTION validate_ledger_transaction()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
-DECLARE
-  journal_id UUID;
-  journal_merchant UUID;
-  journal_status TEXT;
 BEGIN
-  journal_id := NEW.id;
-  journal_merchant := NEW.merchant_id;
-  journal_status := NEW.status;
+  IF NEW.status = 'posted' AND OLD.status <> 'posted' THEN
 
-  IF journal_status = 'posted' THEN
     IF (
       SELECT COUNT(*)
       FROM ledger_entries
-      WHERE transaction_id = journal_id
-        AND merchant_id = journal_merchant
+      WHERE transaction_id = NEW.id
+        AND merchant_id = NEW.merchant_id
     ) < 2 THEN
-      RAISE EXCEPTION 'A posted ledger transaction requires at least two entries';
+      RAISE EXCEPTION
+        'A posted ledger transaction requires at least two entries';
     END IF;
 
     IF EXISTS (
       SELECT currency
       FROM ledger_entries
-      WHERE transaction_id = journal_id
-        AND merchant_id = journal_merchant
+      WHERE transaction_id = NEW.id
+        AND merchant_id = NEW.merchant_id
       GROUP BY currency
       HAVING SUM(amount_minor) <> 0
     ) THEN
-      RAISE EXCEPTION 'Ledger transaction is not balanced by currency';
+      RAISE EXCEPTION
+        'Ledger transaction is not balanced by currency';
     END IF;
+
+    NEW.posted_at := now();
   END IF;
 
   RETURN NEW;
@@ -270,21 +250,64 @@ FOR EACH ROW
 WHEN (NEW.status = 'posted')
 EXECUTE FUNCTION validate_ledger_transaction();
 
--- Posted ledger entries cannot be edited or deleted.
+-- =========================================================
+-- POSTED LEDGER TRANSACTIONS ARE IMMUTABLE
+-- =========================================================
+
+CREATE FUNCTION protect_posted_ledger_transaction()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF OLD.status = 'posted' THEN
+    RAISE EXCEPTION
+      'Posted ledger transactions are immutable';
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER ledger_transaction_immutability
+BEFORE UPDATE OR DELETE ON ledger_transactions
+FOR EACH ROW
+EXECUTE FUNCTION protect_posted_ledger_transaction();
+
+-- =========================================================
+-- POSTED LEDGER ENTRIES ARE IMMUTABLE
+-- =========================================================
+
 CREATE FUNCTION protect_posted_ledger_entries()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
   current_status TEXT;
+  target_transaction_id UUID;
+  target_merchant_id UUID;
 BEGIN
-  SELECT status INTO current_status
+  IF TG_OP = 'DELETE' THEN
+    target_transaction_id := OLD.transaction_id;
+    target_merchant_id := OLD.merchant_id;
+  ELSE
+    target_transaction_id := NEW.transaction_id;
+    target_merchant_id := NEW.merchant_id;
+  END IF;
+
+  SELECT status
+  INTO current_status
   FROM ledger_transactions
-  WHERE id = OLD.transaction_id
-    AND merchant_id = OLD.merchant_id;
+  WHERE id = target_transaction_id
+    AND merchant_id = target_merchant_id
+  FOR UPDATE;
 
   IF current_status = 'posted' THEN
-    RAISE EXCEPTION 'Posted ledger entries are immutable';
+    RAISE EXCEPTION
+      'Posted ledger entries are immutable';
   END IF;
 
   IF TG_OP = 'DELETE' THEN
@@ -296,9 +319,13 @@ END;
 $$;
 
 CREATE TRIGGER ledger_entry_immutability
-BEFORE UPDATE OR DELETE ON ledger_entries
+BEFORE INSERT OR UPDATE OR DELETE ON ledger_entries
 FOR EACH ROW
 EXECUTE FUNCTION protect_posted_ledger_entries();
+
+-- =========================================================
+-- MIGRATION TRACKING
+-- =========================================================
 
 CREATE TABLE schema_migrations (
   id BIGSERIAL PRIMARY KEY,
