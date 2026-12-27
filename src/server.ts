@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import jwt from "@fastify/jwt";
 import rateLimit from "@fastify/rate-limit";
 
+import customerRoutes from "./modules/customers/routes.js";
 import apiKeyRoutes from "./modules/api-keys/routes.js";
 import { config } from "./config.js";
 import { pool } from "./db/pool.js";
@@ -57,6 +58,11 @@ app.register(authRoutes, {
 // Merchant API key management routes.
 app.register(apiKeyRoutes, {
   prefix: "/v1/api-keys"
+});
+
+// Merchant customer API routes.
+app.register(customerRoutes, {
+  prefix: "/v1/customers"
 });
 
 let shuttingDown = false;
