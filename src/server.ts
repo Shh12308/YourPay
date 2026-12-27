@@ -13,6 +13,8 @@ const app = Fastify({
   bodyLimit: 1_048_576
 });
 
+app.decorateRequest("apiKey", null);
+
 // Register authentication and security plugins.
 app.register(jwt, {
   secret: config.jwtSecret
