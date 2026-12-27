@@ -1,8 +1,8 @@
-
 import Fastify from "fastify";
 import jwt from "@fastify/jwt";
 import rateLimit from "@fastify/rate-limit";
 
+import apiKeyRoutes from "./modules/api-keys/routes.js";
 import { config } from "./config.js";
 import { pool } from "./db/pool.js";
 import { createHealthResponse } from "./modules/health/health.js";
@@ -50,6 +50,11 @@ app.get("/health", async (_request, reply) => {
 // Merchant authentication routes.
 app.register(authRoutes, {
   prefix: "/v1/auth"
+});
+
+// Merchant API key management routes.
+app.register(apiKeyRoutes, {
+  prefix: "/v1/api-keys"
 });
 
 let shuttingDown = false;
