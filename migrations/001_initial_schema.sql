@@ -314,6 +314,12 @@ BEGIN
 END;
 $$;
 
+CREATE TRIGGER ledger_transaction_initial_posting_check
+BEFORE INSERT ON ledger_transactions
+FOR EACH ROW
+WHEN (NEW.status = 'posted')
+EXECUTE FUNCTION validate_ledger_transaction();
+
 CREATE TRIGGER ledger_transaction_immutability
 BEFORE UPDATE OR DELETE ON ledger_transactions
 FOR EACH ROW
