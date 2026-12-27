@@ -208,36 +208,43 @@ CREATE TABLE idempotency_keys (
 -- LEDGER BALANCE VALIDATION
 -- =========================================================
 
-CREATE FUNCTION validate_ledger_transaction()
+CREATE OR REPLACE FUNCTION validate_ledger_transaction()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-  IF NEW.status = 'posted' AND OLD.status <> 'posted' THEN
+  IF NEW.status = 'posted' THEN
 
-    IF (
-      SELECT COUNT(*)
-      FROM ledger_entries
-      WHERE transaction_id = NEW.id
-        AND merchant_id = NEW.merchant_id
-    ) < 2 THEN
+    IF TG_OP = 'INSERT' THEN
       RAISE EXCEPTION
-        'A posted ledger transaction requires at least two entries';
-    END IF;
+        'Ledger transactions must be created as drafts before posting';
 
-    IF EXISTS (
-      SELECT currency
-      FROM ledger_entries
-      WHERE transaction_id = NEW.id
-        AND merchant_id = NEW.merchant_id
-      GROUP BY currency
-      HAVING SUM(amount_minor) <> 0
-    ) THEN
-      RAISE EXCEPTION
-        'Ledger transaction is not balanced by currency';
-    END IF;
+    ELSIF OLD.status <> 'posted' THEN
 
-    NEW.posted_at := now();
+      IF (
+        SELECT COUNT(*)
+        FROM ledger_entries
+        WHERE transaction_id = NEW.id
+          AND merchant_id = NEW.merchant_id
+      ) < 2 THEN
+        RAISE EXCEPTION
+          'A posted ledger transaction requires at least two entries';
+      END IF;
+
+      IF EXISTS (
+        SELECT currency
+        FROM ledger_entries
+        WHERE transaction_id = NEW.id
+          AND merchant_id = NEW.merchant_id
+        GROUP BY currency
+        HAVING SUM(amount_minor) <> 0
+      ) THEN
+        RAISE EXCEPTION
+          'Ledger transaction is not balanced by currency';
+      END IF;
+
+      NEW.posted_at := now();
+    END IF;
   END IF;
 
   RETURN NEW;
