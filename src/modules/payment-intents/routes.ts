@@ -293,6 +293,20 @@ const paymentIntentRoutes: FastifyPluginAsync = async (app) => {
       attemptId = attempt.rows[0].id;
 
       await client.query(
+  `UPDATE idempotency_keys
+   SET payment_attempt_id = $1
+   WHERE merchant_id = $2
+     AND mode = $3
+     AND idempotency_key = $4`,
+  [
+    attemptId,
+    apiKey.merchantId,
+    apiKey.mode,
+    idempotencyKey
+  ]
+);
+
+      await client.query(
         `UPDATE payment_intents
          SET status = 'processing',
              updated_at = now()
