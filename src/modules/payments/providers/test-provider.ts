@@ -1,95 +1,55 @@
+import { randomUUID } from "node:crypto";
 
-import { describe, expect, it } from "vitest";
+import type {
+  PaymentProvider,
+  PaymentRequest,
+  PaymentResult,
+  PaymentOutcome,
+} from "./types.js";
 
-import { TestPaymentProvider } from "./test-provider.js";
-import { getPaymentProvider } from "./registry.js";
-import type { PaymentRequest } from "./types.js";
+export class TestPaymentProvider implements PaymentProvider {
+  readonly name = "yourpay_test";
 
-const request: PaymentRequest = {
-  paymentIntentId: "00000000-0000-4000-8000-000000000001",
-  amount: 2500,
-  currency: "GBP",
-  mode: "test",
-  idempotencyKey: "test-payment-001"
-};
+  constructor(
+    private readonly outcome: PaymentOutcome = "succeeded"
+  ) {}
 
-describe("YourPay Test Payment Provider", () => {
-  it("simulates a successful payment", async () => {
-    const provider = new TestPaymentProvider();
+  async confirmPayment(
+    request: PaymentRequest
+  ): Promise<PaymentResult> {
+    if (request.mode !== "test") {
+      throw new Error(
+        "The YourPay test provider cannot process live payments."
+      );
+    }
 
-    const result = await provider.confirmPayment(request);
+    if (
+      !Number.isSafeInteger(request.amount) ||
+      request.amount <= 0
+    ) {
+      throw new Error("Invalid payment amount.");
+    }
 
-    expect(result.provider).toBe("yourpay_test");
-    expect(result.outcome).toBe("succeeded");
-    expect(result.providerReference).toMatch(/^yp_test_/);
-  });
+    if (!/^[A-Z]{3}$/.test(request.currency)) {
+      throw new Error("Invalid payment currency.");
+    }
 
-  it("simulates a failed payment", async () => {
-    const provider = new TestPaymentProvider("failed");
+    if (!request.idempotencyKey.trim()) {
+      throw new Error("An idempotency key is required.");
+    }
 
-    const result = await provider.confirmPayment(request);
+    const result: PaymentResult = {
+      provider: this.name,
+      providerReference: `yp_test_${randomUUID()}`,
+      outcome: this.outcome,
+    };
 
-    expect(result.outcome).toBe("failed");
-    expect(result.failureCode).toBe("test_payment_declined");
-  });
+    if (this.outcome === "failed") {
+      result.failureCode = "test_payment_declined";
+      result.failureMessage =
+        "This payment was deliberately declined by the test provider.";
+    }
 
-  it("simulates a payment requiring customer action", async () => {
-    const provider = new TestPaymentProvider("requires_action");
-
-    const result = await provider.confirmPayment(request);
-
-    expect(result.outcome).toBe("requires_action");
-  });
-
-  it("rejects live-mode requests", async () => {
-    const provider = new TestPaymentProvider();
-
-    await expect(
-      provider.confirmPayment({
-        ...request,
-        mode: "live"
-      })
-    ).rejects.toThrow(
-      "The YourPay test provider cannot process live payments."
-    );
-  });
-
-  it("rejects invalid payment amounts", async () => {
-    const provider = new TestPaymentProvider();
-
-    await expect(
-      provider.confirmPayment({
-        ...request,
-        amount: 0
-      })
-    ).rejects.toThrow("Invalid payment amount.");
-  });
-
-  it("rejects invalid currencies", async () => {
-    const provider = new TestPaymentProvider();
-
-    await expect(
-      provider.confirmPayment({
-        ...request,
-        currency: "GB"
-      })
-    ).rejects.toThrow("Invalid payment currency.");
-  });
-
-  it("rejects missing idempotency keys", async () => {
-    const provider = new TestPaymentProvider();
-
-    await expect(
-      provider.confirmPayment({
-        ...request,
-        idempotencyKey: " "
-      })
-    ).rejects.toThrow("An idempotency key is required.");
-  });
-
-  it("does not configure a live provider", () => {
-    expect(() => getPaymentProvider("live")).toThrow(
-      "Live payment processing is not configured."
-    );
-  });
-});
+    return result;
+  }
+}
