@@ -14,13 +14,15 @@ const request: PaymentRequest = {
 
 describe("YourPay Test Payment Provider", () => {
   it("simulates a successful payment", async () => {
-    const provider = new TestPaymentProvider();
-    const result = await provider.confirmPayment(request);
+  const provider = new TestPaymentProvider();
+  const result = await provider.confirmPayment(request);
+  const retry = await provider.confirmPayment(request);
 
-    expect(result.provider).toBe("yourpay_test");
-    expect(result.outcome).toBe("succeeded");
-    expect(result.providerReference).toMatch(/^yp_test_/);
-  });
+  expect(result.provider).toBe("yourpay_test");
+  expect(result.outcome).toBe("succeeded");
+  expect(result.providerReference).toMatch(/^yp_test_/);
+  expect(retry.providerReference).toBe(result.providerReference);
+});
 
   it("simulates a failed payment", async () => {
     const provider = new TestPaymentProvider("failed");
