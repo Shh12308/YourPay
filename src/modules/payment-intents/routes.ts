@@ -1,9 +1,12 @@
 
+import { createHash } from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 
 import { requireApiKey } from "../api-keys/auth.js";
 import { pool } from "../../db/pool.js";
+import { getPaymentProvider } from "../payments/providers/registry.js";
+import type { PaymentOutcome } from "../payments/providers/types.js";
 
 const createPaymentIntentSchema = z.object({
   amount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -14,6 +17,14 @@ const createPaymentIntentSchema = z.object({
 });
 
 const idSchema = z.string().uuid();
+
+const confirmSchema = z.object({
+  testOutcome: z.enum([
+    "succeeded",
+    "failed",
+    "requires_action"
+  ]).default("succeeded")
+});
 
 const paymentIntentRoutes: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", requireApiKey);
@@ -97,7 +108,340 @@ const paymentIntentRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
-  // List payment intents for the authenticated merchant and mode.
+  // Confirm a payment intent.
+  app.post("/:id/confirm", async (request, reply) => {
+    const apiKey = request.apiKey;
+
+    if (!apiKey) {
+      return reply.code(401).send({
+        error: "API key authentication required"
+      });
+    }
+
+    // Live payments are deliberately disabled.
+    if (apiKey.mode !== "test") {
+      return reply.code(501).send({
+        error: "Live payment processing is not configured"
+      });
+    }
+
+    const params = request.params as { id: string };
+    const parsedId = idSchema.safeParse(params.id);
+
+    if (!parsedId.success) {
+      return reply.code(400).send({
+        error: "Invalid payment intent ID"
+      });
+    }
+
+    const idempotencyKey = request.headers["idempotency-key"];
+
+    if (
+      typeof idempotencyKey !== "string" ||
+      idempotencyKey.length < 1 ||
+      idempotencyKey.length > 255 ||
+      !/^[\x21-\x7E]+$/.test(idempotencyKey)
+    ) {
+      return reply.code(400).send({
+        error: "A valid Idempotency-Key header is required"
+      });
+    }
+
+    const parsedBody = confirmSchema.safeParse(request.body ?? {});
+
+    if (!parsedBody.success) {
+      return reply.code(400).send({
+        error: "Invalid confirmation details"
+      });
+    }
+
+    const testOutcome: PaymentOutcome = parsedBody.data.testOutcome;
+
+    const requestHash = createHash("sha256")
+      .update(JSON.stringify({
+        paymentIntentId: parsedId.data,
+        testOutcome
+      }))
+      .digest("hex");
+
+    const client = await pool.connect();
+
+    let paymentIntent: {
+      id: string;
+      amount: string;
+      currency: string;
+      status: string;
+    };
+
+    let attemptId: string;
+
+    try {
+      await client.query("BEGIN");
+
+      const intentResult = await client.query(
+        `SELECT id, amount, currency, status
+         FROM payment_intents
+         WHERE id = $1
+           AND merchant_id = $2
+           AND mode = $3
+         FOR UPDATE`,
+        [
+          parsedId.data,
+          apiKey.merchantId,
+          apiKey.mode
+        ]
+      );
+
+      if (intentResult.rowCount === 0) {
+        await client.query("ROLLBACK");
+
+        return reply.code(404).send({
+          error: "Payment intent not found"
+        });
+      }
+
+      paymentIntent = intentResult.rows[0];
+
+      // Claim this idempotency key.
+      const inserted = await client.query(
+        `INSERT INTO idempotency_keys
+          (merchant_id, mode, idempotency_key, request_hash)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (merchant_id, mode, idempotency_key)
+         DO NOTHING
+         RETURNING id`,
+        [
+          apiKey.merchantId,
+          apiKey.mode,
+          idempotencyKey,
+          requestHash
+        ]
+      );
+
+      if (inserted.rowCount === 0) {
+        const existing = await client.query(
+          `SELECT request_hash, response_status, response_body
+           FROM idempotency_keys
+           WHERE merchant_id = $1
+             AND mode = $2
+             AND idempotency_key = $3
+           FOR UPDATE`,
+          [
+            apiKey.merchantId,
+            apiKey.mode,
+            idempotencyKey
+          ]
+        );
+
+        const record = existing.rows[0];
+
+        if (record.request_hash !== requestHash) {
+          await client.query("ROLLBACK");
+
+          return reply.code(409).send({
+            error: "Idempotency key was already used with different request details"
+          });
+        }
+
+        if (
+          record.response_status !== null &&
+          record.response_body !== null
+        ) {
+          await client.query("COMMIT");
+
+          return reply
+            .code(record.response_status)
+            .send(record.response_body);
+        }
+
+        await client.query("ROLLBACK");
+
+        return reply.code(409).send({
+          error: "This payment confirmation is already being processed"
+        });
+      }
+
+      if (
+        paymentIntent.status !== "requires_payment_method" &&
+        paymentIntent.status !== "requires_confirmation"
+      ) {
+        await client.query("ROLLBACK");
+
+        return reply.code(409).send({
+          error: "Payment intent cannot be confirmed in its current state"
+        });
+      }
+
+      const amount = Number(paymentIntent.amount);
+
+      if (!Number.isSafeInteger(amount) || amount <= 0) {
+        throw new Error("Payment amount exceeds supported safe integer range");
+      }
+
+      const attempt = await client.query(
+        `INSERT INTO payment_attempts
+          (merchant_id, payment_intent_id, provider, status)
+         VALUES ($1, $2, $3, 'created')
+         RETURNING id`,
+        [
+          apiKey.merchantId,
+          paymentIntent.id,
+          "yourpay_test"
+        ]
+      );
+
+      attemptId = attempt.rows[0].id;
+
+      await client.query(
+        `UPDATE payment_intents
+         SET status = 'processing',
+             updated_at = now()
+         WHERE id = $1
+           AND merchant_id = $2`,
+        [paymentIntent.id, apiKey.merchantId]
+      );
+
+      await client.query("COMMIT");
+
+      paymentIntent.amount = String(amount);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      request.log.error(error);
+
+      return reply.code(500).send({
+        error: "Payment confirmation could not be prepared"
+      });
+    } finally {
+      client.release();
+    }
+
+    // Call the test provider after the database transaction commits.
+    let responseStatus: number;
+    let responseBody: Record<string, unknown>;
+
+    try {
+      const provider = getPaymentProvider(
+        apiKey.mode,
+        testOutcome
+      );
+
+      const result = await provider.confirmPayment({
+        paymentIntentId: paymentIntent.id,
+        amount: Number(paymentIntent.amount),
+        currency: paymentIntent.currency,
+        mode: apiKey.mode,
+        idempotencyKey
+      });
+
+      const intentStatus =
+        result.outcome === "succeeded"
+          ? "succeeded"
+          : result.outcome === "failed"
+            ? "failed"
+            : "requires_action";
+
+      const attemptStatus =
+        result.outcome === "succeeded"
+          ? "captured"
+          : result.outcome === "failed"
+            ? "failed"
+            : "requires_action";
+
+      const finalClient = await pool.connect();
+
+      try {
+        await finalClient.query("BEGIN");
+
+        await finalClient.query(
+          `UPDATE payment_attempts
+           SET provider_reference = $1,
+               status = $2,
+               failure_code = $3,
+               failure_message = $4,
+               updated_at = now()
+           WHERE id = $5
+             AND merchant_id = $6`,
+          [
+            result.providerReference,
+            attemptStatus,
+            result.failureCode ?? null,
+            result.failureMessage ?? null,
+            attemptId,
+            apiKey.merchantId
+          ]
+        );
+
+        await finalClient.query(
+          `UPDATE payment_intents
+           SET status = $1,
+               updated_at = now()
+           WHERE id = $2
+             AND merchant_id = $3`,
+          [
+            intentStatus,
+            paymentIntent.id,
+            apiKey.merchantId
+          ]
+        );
+
+        responseStatus = 200;
+        responseBody = {
+          paymentIntent: {
+            id: paymentIntent.id,
+            amount: Number(paymentIntent.amount),
+            currency: paymentIntent.currency,
+            status: intentStatus,
+            livemode: false
+          },
+          paymentAttempt: {
+            id: attemptId,
+            provider: result.provider,
+            providerReference: result.providerReference,
+            status: attemptStatus,
+            failureCode: result.failureCode ?? null,
+            failureMessage: result.failureMessage ?? null
+          }
+        };
+
+        await finalClient.query(
+          `UPDATE idempotency_keys
+           SET response_status = $1,
+               response_body = $2::jsonb
+           WHERE merchant_id = $3
+             AND mode = $4
+             AND idempotency_key = $5`,
+          [
+            responseStatus,
+            JSON.stringify(responseBody),
+            apiKey.merchantId,
+            apiKey.mode,
+            idempotencyKey
+          ]
+        );
+
+        await finalClient.query("COMMIT");
+      } catch (error) {
+        await finalClient.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        finalClient.release();
+      }
+    } catch (error) {
+      request.log.error(error);
+
+      // Leave the intent in processing if the outcome is uncertain.
+      // Do not automatically retry a potentially completed provider call.
+      return reply.code(503).send({
+        error: "Payment result could not be confirmed",
+        paymentIntentId: paymentIntent.id,
+        status: "processing"
+      });
+    }
+
+    return reply.code(responseStatus).send(responseBody);
+  });
+
+  // List payment intents.
   app.get("/", async (request, reply) => {
     const apiKey = request.apiKey;
 
@@ -149,7 +493,7 @@ const paymentIntentRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
-  // Retrieve one payment intent belonging to the merchant and mode.
+  // Retrieve one payment intent.
   app.get("/:id", async (request, reply) => {
     const apiKey = request.apiKey;
 
