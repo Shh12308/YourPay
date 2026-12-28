@@ -226,6 +226,115 @@ describe("Payment intent confirmation routes", () => {
     expect(finalClient.release).toHaveBeenCalledOnce();
   });
 
+  it("records a declined test payment as failed", async () => {
+    const app = await createApp();
+
+    const paymentIntentId =
+      "00000000-0000-4000-8000-000000000001";
+
+    const paymentAttemptId =
+      "00000000-0000-4000-8000-000000000002";
+
+    const merchantId =
+      "00000000-0000-4000-8000-000000000020";
+
+    const idempotencyKey = "failed-payment-test-001";
+
+    const firstClient = {
+      query: vi.fn(),
+      release: vi.fn()
+    };
+
+    firstClient.query
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
+      .mockResolvedValueOnce({
+        rows: [{
+          id: paymentIntentId,
+          amount: "2500",
+          currency: "GBP",
+          status: "requires_payment_method"
+        }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [{ id: "idempotency-record" }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [{ id: paymentAttemptId }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
+
+    const finalClient = {
+      query: vi.fn(),
+      release: vi.fn()
+    };
+
+    finalClient.query
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
+
+    vi.mocked(pool.connect)
+      .mockResolvedValueOnce(firstClient as never)
+      .mockResolvedValueOnce(finalClient as never);
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/${paymentIntentId}/confirm`,
+      headers: {
+        "idempotency-key": idempotencyKey
+      },
+      payload: {
+        testOutcome: "failed"
+      }
+    });
+
+    expect(response.statusCode).toBe(200);
+
+    const body = response.json();
+
+    expect(body.paymentIntent).toMatchObject({
+      id: paymentIntentId,
+      status: "failed",
+      livemode: false
+    });
+
+    expect(body.paymentAttempt).toMatchObject({
+      id: paymentAttemptId,
+      provider: "yourpay_test",
+      status: "failed",
+      failureCode: "test_payment_declined",
+      failureMessage:
+        "This payment was deliberately declined by the test provider."
+    });
+
+    expect(finalClient.query).toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE payment_attempts"),
+      [
+        expect.any(String),
+        "failed",
+        "test_payment_declined",
+        "This payment was deliberately declined by the test provider.",
+        paymentAttemptId,
+        merchantId
+      ]
+    );
+
+    expect(finalClient.query).toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE payment_intents"),
+      ["failed", paymentIntentId, merchantId]
+    );
+
+    expect(firstClient.release).toHaveBeenCalledOnce();
+    expect(finalClient.release).toHaveBeenCalledOnce();
+  });
+
   it("returns the cached response for a repeated idempotency key", async () => {
     const app = await createApp();
 
@@ -496,5 +605,87 @@ describe("Payment intent confirmation routes", () => {
     expect(pool.connect).toHaveBeenCalledTimes(2);
     expect(firstClient.release).toHaveBeenCalledOnce();
     expect(finalClient.release).toHaveBeenCalledOnce();
+  });
+
+  it("does not automatically recover an already completed payment attempt", async () => {
+    const app = await createApp();
+
+    const paymentIntentId =
+      "00000000-0000-4000-8000-000000000001";
+
+    const paymentAttemptId =
+      "00000000-0000-4000-8000-000000000002";
+
+    const idempotencyKey = "completed-payment-recovery-test-001";
+
+    const requestHash = createHash("sha256")
+      .update(JSON.stringify({
+        paymentIntentId,
+        testOutcome: "succeeded"
+      }))
+      .digest("hex");
+
+    const client = {
+      query: vi.fn(),
+      release: vi.fn()
+    };
+
+    client.query
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
+      .mockResolvedValueOnce({
+        rows: [{
+          id: paymentIntentId,
+          amount: "2500",
+          currency: "GBP",
+          status: "processing"
+        }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [],
+        rowCount: 0
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [{
+          request_hash: requestHash,
+          response_status: null,
+          response_body: null,
+          payment_attempt_id: paymentAttemptId,
+          attempt_status: "captured"
+        }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
+
+    vi.mocked(pool.connect).mockResolvedValueOnce(client as never);
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/${paymentIntentId}/confirm`,
+      headers: {
+        "idempotency-key": idempotencyKey
+      },
+      payload: {}
+    });
+
+    expect(response.statusCode).toBe(409);
+
+    expect(response.json()).toEqual({
+      error: "This payment attempt cannot be safely recovered automatically"
+    });
+
+    expect(pool.connect).toHaveBeenCalledOnce();
+
+    expect(client.query).not.toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO payment_attempts"),
+      expect.anything()
+    );
+
+    expect(client.query).not.toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE payment_attempts"),
+      expect.anything()
+    );
+
+    expect(client.release).toHaveBeenCalledOnce();
   });
 });
