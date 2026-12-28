@@ -1,15 +1,12 @@
-
 import { createHash } from "node:crypto";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
 vi.mock("../../db/pool.js", () => ({
   pool: {
     connect: vi.fn(),
     query: vi.fn()
   }
 }));
-
 vi.mock("../api-keys/auth.js", () => ({
   requireApiKey: async (request: {
     apiKey: {
@@ -25,32 +22,23 @@ vi.mock("../api-keys/auth.js", () => ({
     };
   }
 }));
-
 import { pool } from "../../db/pool.js";
 import paymentIntentRoutes from "./routes.js";
-
 describe("Payment intent confirmation routes", () => {
   const apps: ReturnType<typeof Fastify>[] = [];
-
   async function createApp() {
     const app = Fastify();
-
     await app.register(paymentIntentRoutes);
     apps.push(app);
-
     return app;
   }
-
   afterEach(async () => {
     await Promise.all(apps.map((app) => app.close()));
     apps.length = 0;
-
     vi.clearAllMocks();
   });
-
   it("rejects an invalid payment intent ID", async () => {
     const app = await createApp();
-
     const response = await app.inject({
       method: "POST",
       url: "/not-a-valid-uuid/confirm",
@@ -59,18 +47,14 @@ describe("Payment intent confirmation routes", () => {
       },
       payload: {}
     });
-
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({
       error: "Invalid payment intent ID"
     });
-
     expect(pool.connect).not.toHaveBeenCalled();
   });
-
   it("rejects a confirmation without an idempotency key", async () => {
     const app = await createApp();
-
     const response = await app.inject({
       method: "POST",
       url: "/00000000-0000-4000-8000-000000000001/confirm",
@@ -79,18 +63,14 @@ describe("Payment intent confirmation routes", () => {
       },
       payload: {}
     });
-
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({
       error: "A valid Idempotency-Key header is required"
     });
-
     expect(pool.connect).not.toHaveBeenCalled();
   });
-
   it("rejects an idempotency key containing spaces", async () => {
     const app = await createApp();
-
     const response = await app.inject({
       method: "POST",
       url: "/00000000-0000-4000-8000-000000000001/confirm",
@@ -99,18 +79,14 @@ describe("Payment intent confirmation routes", () => {
       },
       payload: {}
     });
-
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({
       error: "A valid Idempotency-Key header is required"
     });
-
     expect(pool.connect).not.toHaveBeenCalled();
   });
-
   it("rejects an unsupported test outcome", async () => {
     const app = await createApp();
-
     const response = await app.inject({
       method: "POST",
       url: "/00000000-0000-4000-8000-000000000001/confirm",
@@ -121,32 +97,24 @@ describe("Payment intent confirmation routes", () => {
         testOutcome: "unknown"
       }
     });
-
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({
       error: "Invalid confirmation details"
     });
-
     expect(pool.connect).not.toHaveBeenCalled();
   });
-
   it("successfully confirms a payment using the test provider", async () => {
     const app = await createApp();
-
     const paymentIntentId =
       "00000000-0000-4000-8000-000000000001";
-
     const paymentAttemptId =
       "00000000-0000-4000-8000-000000000002";
-
     const merchantId =
       "00000000-0000-4000-8000-000000000020";
-
     const firstClient = {
       query: vi.fn(),
       release: vi.fn()
     };
-
     firstClient.query
       .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
       .mockResolvedValueOnce({
@@ -169,23 +137,19 @@ describe("Payment intent confirmation routes", () => {
       .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
       .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
       .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
-
     const finalClient = {
       query: vi.fn(),
       release: vi.fn()
     };
-
     finalClient.query
       .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
       .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
       .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
       .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
       .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
-
     vi.mocked(pool.connect)
       .mockResolvedValueOnce(firstClient as never)
       .mockResolvedValueOnce(finalClient as never);
-
     const response = await app.inject({
       method: "POST",
       url: `/${paymentIntentId}/confirm`,
@@ -194,11 +158,8 @@ describe("Payment intent confirmation routes", () => {
       },
       payload: {}
     });
-
     expect(response.statusCode).toBe(200);
-
     const body = response.json();
-
     expect(body.paymentIntent).toMatchObject({
       id: paymentIntentId,
       amount: 2500,
@@ -206,18 +167,15 @@ describe("Payment intent confirmation routes", () => {
       status: "succeeded",
       livemode: false
     });
-
     expect(body.paymentAttempt).toMatchObject({
       id: paymentAttemptId,
       provider: "yourpay_test",
       status: "captured"
     });
-
     expect(firstClient.query).toHaveBeenCalledWith(
       expect.stringContaining("INSERT INTO payment_attempts"),
       [merchantId, paymentIntentId, "yourpay_test"]
     );
-
     expect(finalClient.query).toHaveBeenCalledWith(
       expect.stringContaining("UPDATE idempotency_keys"),
       expect.arrayContaining([
@@ -228,32 +186,22 @@ describe("Payment intent confirmation routes", () => {
         "successful-payment-test-001"
       ])
     );
-
     expect(firstClient.release).toHaveBeenCalledOnce();
     expect(finalClient.release).toHaveBeenCalledOnce();
   });
-
   it("returns the cached response for a repeated idempotency key", async () => {
     const app = await createApp();
-
     const paymentIntentId =
       "00000000-0000-4000-8000-000000000001";
-
     const paymentAttemptId =
       "00000000-0000-4000-8000-000000000002";
-
-    const merchantId =
-      "00000000-0000-4000-8000-000000000020";
-
     const idempotencyKey = "successful-payment-test-001";
-
     const requestHash = createHash("sha256")
       .update(JSON.stringify({
         paymentIntentId,
         testOutcome: "succeeded"
       }))
       .digest("hex");
-
     const cachedResponse = {
       paymentIntent: {
         id: paymentIntentId,
@@ -271,12 +219,10 @@ describe("Payment intent confirmation routes", () => {
         failureMessage: null
       }
     };
-
     const client = {
       query: vi.fn(),
       release: vi.fn()
     };
-
     client.query
       .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
       .mockResolvedValueOnce({
@@ -303,9 +249,7 @@ describe("Payment intent confirmation routes", () => {
         rowCount: 1
       } as never)
       .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
-
     vi.mocked(pool.connect).mockResolvedValueOnce(client as never);
-
     const response = await app.inject({
       method: "POST",
       url: `/${paymentIntentId}/confirm`,
@@ -314,21 +258,67 @@ describe("Payment intent confirmation routes", () => {
       },
       payload: {}
     });
-
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual(cachedResponse);
-
     expect(pool.connect).toHaveBeenCalledOnce();
-
     expect(client.query).not.toHaveBeenCalledWith(
       expect.stringContaining("INSERT INTO payment_attempts"),
       expect.anything()
     );
-
     expect(client.release).toHaveBeenCalledOnce();
-
-    expect(merchantId).toBe(
-      "00000000-0000-4000-8000-000000000020"
+  });
+  it("rejects an idempotency key reused with different request details", async () => {
+    const app = await createApp();
+    const paymentIntentId =
+      "00000000-0000-4000-8000-000000000001";
+    const client = {
+      query: vi.fn(),
+      release: vi.fn()
+    };
+    client.query
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
+      .mockResolvedValueOnce({
+        rows: [{
+          id: paymentIntentId,
+          amount: "2500",
+          currency: "GBP",
+          status: "succeeded"
+        }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [],
+        rowCount: 0
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [{
+          request_hash: "a-different-request-hash",
+          response_status: 200,
+          response_body: {},
+          payment_attempt_id:
+            "00000000-0000-4000-8000-000000000002",
+          attempt_status: "captured"
+        }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
+    vi.mocked(pool.connect).mockResolvedValueOnce(client as never);
+    const response = await app.inject({
+      method: "POST",
+      url: `/${paymentIntentId}/confirm`,
+      headers: {
+        "idempotency-key": "successful-payment-test-001"
+      },
+      payload: {}
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({
+      error: "Idempotency key was already used with different request details"
+    });
+    expect(client.query).not.toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO payment_attempts"),
+      expect.anything()
     );
+    expect(client.release).toHaveBeenCalledOnce();
   });
 });
