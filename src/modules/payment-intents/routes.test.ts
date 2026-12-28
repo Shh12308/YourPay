@@ -1,4 +1,5 @@
 
+import { createHash } from "node:crypto";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -230,5 +231,104 @@ describe("Payment intent confirmation routes", () => {
 
     expect(firstClient.release).toHaveBeenCalledOnce();
     expect(finalClient.release).toHaveBeenCalledOnce();
+  });
+
+  it("returns the cached response for a repeated idempotency key", async () => {
+    const app = await createApp();
+
+    const paymentIntentId =
+      "00000000-0000-4000-8000-000000000001";
+
+    const paymentAttemptId =
+      "00000000-0000-4000-8000-000000000002";
+
+    const merchantId =
+      "00000000-0000-4000-8000-000000000020";
+
+    const idempotencyKey = "successful-payment-test-001";
+
+    const requestHash = createHash("sha256")
+      .update(JSON.stringify({
+        paymentIntentId,
+        testOutcome: "succeeded"
+      }))
+      .digest("hex");
+
+    const cachedResponse = {
+      paymentIntent: {
+        id: paymentIntentId,
+        amount: 2500,
+        currency: "GBP",
+        status: "succeeded",
+        livemode: false
+      },
+      paymentAttempt: {
+        id: paymentAttemptId,
+        provider: "yourpay_test",
+        providerReference: "yp_test_example",
+        status: "captured",
+        failureCode: null,
+        failureMessage: null
+      }
+    };
+
+    const client = {
+      query: vi.fn(),
+      release: vi.fn()
+    };
+
+    client.query
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
+      .mockResolvedValueOnce({
+        rows: [{
+          id: paymentIntentId,
+          amount: "2500",
+          currency: "GBP",
+          status: "succeeded"
+        }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [],
+        rowCount: 0
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [{
+          request_hash: requestHash,
+          response_status: 200,
+          response_body: cachedResponse,
+          payment_attempt_id: paymentAttemptId,
+          attempt_status: "captured"
+        }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
+
+    vi.mocked(pool.connect).mockResolvedValueOnce(client as never);
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/${paymentIntentId}/confirm`,
+      headers: {
+        "idempotency-key": idempotencyKey
+      },
+      payload: {}
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(cachedResponse);
+
+    expect(pool.connect).toHaveBeenCalledOnce();
+
+    expect(client.query).not.toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO payment_attempts"),
+      expect.anything()
+    );
+
+    expect(client.release).toHaveBeenCalledOnce();
+
+    expect(merchantId).toBe(
+      "00000000-0000-4000-8000-000000000020"
+    );
   });
 });
