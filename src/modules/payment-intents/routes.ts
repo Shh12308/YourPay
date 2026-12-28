@@ -144,7 +144,7 @@ const paymentIntentRoutes: FastifyPluginAsync = async (app) => {
       currency: string;
       status: string;
     };
-    let attemptId: string;
+    let attemptId: string | undefined;
     let isRecovery = false;
     try {
       await client.query("BEGIN");
@@ -301,9 +301,17 @@ const paymentIntentRoutes: FastifyPluginAsync = async (app) => {
         error: "Payment confirmation could not be prepared"
       });
     } finally {
-      client.release();
-    }
-    // Call the deterministic test provider after the database transaction commits.
+  client.release();
+}
+
+if (!attemptId) {
+  request.log.error("Payment attempt ID was not assigned");
+
+  return reply.code(500).send({
+    error: "Payment attempt could not be recovered"
+  });
+}
+
     let responseStatus: number;
     let responseBody: Record<string, unknown>;
     try {
