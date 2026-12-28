@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+
+import { createHash } from "node:crypto";
 
 import type {
   PaymentProvider,
@@ -38,9 +39,14 @@ export class TestPaymentProvider implements PaymentProvider {
       throw new Error("An idempotency key is required.");
     }
 
+    const referenceHash = createHash("sha256")
+      .update(request.idempotencyKey)
+      .digest("hex")
+      .slice(0, 24);
+
     const result: PaymentResult = {
       provider: this.name,
-      providerReference: `yp_test_${randomUUID()}`,
+      providerReference: `yp_test_${referenceHash}`,
       outcome: this.outcome,
     };
 
