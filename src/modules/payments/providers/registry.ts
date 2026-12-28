@@ -1,14 +1,16 @@
+import type {
+  PaymentProvider,
+  PaymentOutcome,
+} from "./types.js";
 
-import type { PaymentProvider } from "./types.js";
 import { TestPaymentProvider } from "./test-provider.js";
 
-const testProvider = new TestPaymentProvider();
-
 export function getPaymentProvider(
-  mode: "test" | "live"
+  mode: "test" | "live",
+  testOutcome: PaymentOutcome = "succeeded"
 ): PaymentProvider {
   if (mode === "test") {
-    return testProvider;
+    return new TestPaymentProvider(testOutcome);
   }
 
   throw new Error(
