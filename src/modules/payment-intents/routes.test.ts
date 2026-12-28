@@ -128,4 +128,107 @@ describe("Payment intent confirmation routes", () => {
 
     expect(pool.connect).not.toHaveBeenCalled();
   });
+
+  it("successfully confirms a payment using the test provider", async () => {
+    const app = await createApp();
+
+    const paymentIntentId =
+      "00000000-0000-4000-8000-000000000001";
+
+    const paymentAttemptId =
+      "00000000-0000-4000-8000-000000000002";
+
+    const merchantId =
+      "00000000-0000-4000-8000-000000000020";
+
+    const firstClient = {
+      query: vi.fn(),
+      release: vi.fn()
+    };
+
+    firstClient.query
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
+      .mockResolvedValueOnce({
+        rows: [{
+          id: paymentIntentId,
+          amount: "2500",
+          currency: "GBP",
+          status: "requires_payment_method"
+        }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [{ id: "idempotency-record" }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [{ id: paymentAttemptId }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
+
+    const finalClient = {
+      query: vi.fn(),
+      release: vi.fn()
+    };
+
+    finalClient.query
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
+
+    vi.mocked(pool.connect)
+      .mockResolvedValueOnce(firstClient as never)
+      .mockResolvedValueOnce(finalClient as never);
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/${paymentIntentId}/confirm`,
+      headers: {
+        "idempotency-key": "successful-payment-test-001"
+      },
+      payload: {}
+    });
+
+    expect(response.statusCode).toBe(200);
+
+    const body = response.json();
+
+    expect(body.paymentIntent).toMatchObject({
+      id: paymentIntentId,
+      amount: 2500,
+      currency: "GBP",
+      status: "succeeded",
+      livemode: false
+    });
+
+    expect(body.paymentAttempt).toMatchObject({
+      id: paymentAttemptId,
+      provider: "yourpay_test",
+      status: "captured"
+    });
+
+    expect(firstClient.query).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO payment_attempts"),
+      [merchantId, paymentIntentId, "yourpay_test"]
+    );
+
+    expect(finalClient.query).toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE idempotency_keys"),
+      expect.arrayContaining([
+        200,
+        expect.any(String),
+        merchantId,
+        "test",
+        "successful-payment-test-001"
+      ])
+    );
+
+    expect(firstClient.release).toHaveBeenCalledOnce();
+    expect(finalClient.release).toHaveBeenCalledOnce();
+  });
 });
