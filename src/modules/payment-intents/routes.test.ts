@@ -688,4 +688,57 @@ describe("Payment intent confirmation routes", () => {
 
     expect(client.release).toHaveBeenCalledOnce();
   });
+
+  it("rejects confirmation of an already succeeded payment", async () => {
+    const app = await createApp();
+
+    const paymentIntentId =
+      "00000000-0000-4000-8000-000000000001";
+
+    const client = {
+      query: vi.fn(),
+      release: vi.fn()
+    };
+
+    client.query
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never)
+      .mockResolvedValueOnce({
+        rows: [{
+          id: paymentIntentId,
+          amount: "2500",
+          currency: "GBP",
+          status: "succeeded"
+        }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({
+        rows: [{ id: "new-idempotency-record" }],
+        rowCount: 1
+      } as never)
+      .mockResolvedValueOnce({ rows: [], rowCount: null } as never);
+
+    vi.mocked(pool.connect).mockResolvedValueOnce(client as never);
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/${paymentIntentId}/confirm`,
+      headers: {
+        "idempotency-key": "new-key-for-completed-payment"
+      },
+      payload: {}
+    });
+
+    expect(response.statusCode).toBe(409);
+
+    expect(response.json()).toEqual({
+      error: "Payment intent cannot be confirmed in its current state"
+    });
+
+    expect(client.query).not.toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO payment_attempts"),
+      expect.anything()
+    );
+
+    expect(client.release).toHaveBeenCalledOnce();
+  });
 });
