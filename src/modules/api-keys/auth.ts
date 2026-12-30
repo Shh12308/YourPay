@@ -1,5 +1,5 @@
 
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 import { config } from "../../config.js";
@@ -17,8 +17,14 @@ declare module "fastify" {
   }
 }
 
-function hashApiKey(apiKey: string): string {
+function hashHmacApiKey(apiKey: string): string {
   return createHmac("sha256", config.apiKeyPepper)
+    .update(apiKey)
+    .digest("hex");
+}
+
+function hashLegacyApiKey(apiKey: string): string {
+  return createHash("sha256")
     .update(apiKey)
     .digest("hex");
 }
@@ -30,7 +36,7 @@ export async function requireApiKey(
   const authorization = request.headers.authorization;
 
   const match = authorization?.match(
-    /^Bearer (yp_(?:test|live)_[A-Za-z0-9_-]{43})$/
+    /^Bearer (yp_(?:test|live)_(?:[A-Za-z0-9_-]{43}|[a-fA-F0-9]{64}))$/
   );
 
   if (!match) {
@@ -39,7 +45,9 @@ export async function requireApiKey(
     });
   }
 
-  const keyHash = hashApiKey(match[1]);
+  const apiKey = match[1];
+  const hmacHash = hashHmacApiKey(apiKey);
+  const legacyHash = hashLegacyApiKey(apiKey);
 
   const result = await pool.query(
     `SELECT
@@ -49,11 +57,15 @@ export async function requireApiKey(
       m.status AS merchant_status
      FROM api_keys k
      JOIN merchants m ON m.id = k.merchant_id
-     WHERE k.key_hash = $1
+     WHERE (
+       (k.hash_algorithm = 'hmac_sha256' AND k.key_hash = $1)
+       OR
+       (k.hash_algorithm = 'sha256_legacy' AND k.key_hash = $2)
+     )
        AND k.revoked_at IS NULL
        AND (k.expires_at IS NULL OR k.expires_at > now())
      LIMIT 1`,
-    [keyHash]
+    [hmacHash, legacyHash]
   );
 
   const key = result.rows[0];
