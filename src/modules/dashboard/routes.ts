@@ -1,0 +1,113 @@
+
+import type { FastifyPluginAsync } from "fastify";
+import { pool } from "../../db/pool.js";
+
+const dashboardRoutes: FastifyPluginAsync = async (app) => {
+  app.get("/overview", async (request, reply) => {
+    let token: {
+      sub: string;
+      merchantId: string;
+    };
+
+    try {
+      token = await request.jwtVerify<{
+        sub: string;
+        merchantId: string;
+      }>();
+    } catch {
+      return reply.code(401).send({
+        error: "Authentication required"
+      });
+    }
+
+    try {
+      const accountResult = await pool.query(
+        `SELECT 1
+         FROM merchant_users u
+         JOIN merchants m ON m.id = u.merchant_id
+         WHERE u.id = $1
+           AND m.id = $2
+           AND u.status = 'active'
+           AND m.status NOT IN ('suspended', 'closed')
+         LIMIT 1`,
+        [token.sub, token.merchantId]
+      );
+
+      if (accountResult.rowCount === 0) {
+        return reply.code(401).send({
+          error: "Merchant account is unavailable"
+        });
+      }
+
+      const [totalsResult, customerResult, recentResult] =
+        await Promise.all([
+          pool.query(
+            `SELECT
+               currency,
+               COUNT(*) FILTER (
+                 WHERE status = 'succeeded'
+               )::int AS successful_payments,
+               COUNT(*) FILTER (
+                 WHERE status = 'failed'
+               )::int AS failed_payments,
+               COALESCE(
+                 SUM(amount) FILTER (
+                   WHERE status = 'succeeded'
+                 ),
+                 0
+               )::text AS total_processed
+             FROM payment_intents
+             WHERE merchant_id = $1
+               AND mode = 'test'
+             GROUP BY currency
+             ORDER BY currency`,
+            [token.merchantId]
+          ),
+
+          pool.query(
+            `SELECT COUNT(*)::int AS total
+             FROM customers
+             WHERE merchant_id = $1`,
+            [token.merchantId]
+          ),
+
+          pool.query(
+            `SELECT
+               p.id,
+               p.amount::text AS amount,
+               p.currency,
+               p.status,
+               p.description,
+               p.customer_id AS "customerId",
+               c.name AS "customerName",
+               c.email AS "customerEmail",
+               p.created_at AS "createdAt"
+             FROM payment_intents p
+             LEFT JOIN customers c
+               ON c.id = p.customer_id
+              AND c.merchant_id = p.merchant_id
+             WHERE p.merchant_id = $1
+               AND p.mode = 'test'
+             ORDER BY p.created_at DESC
+             LIMIT 5`,
+            [token.merchantId]
+          )
+        ]);
+
+      return reply.send({
+        mode: "test",
+        customers: customerResult.rows[0].total,
+        currencies: totalsResult.rows,
+        recentPayments: recentResult.rows
+      });
+    } catch (error) {
+      request.log.error(error);
+
+      return reply.code(500).send({
+        error: "Dashboard data could not be loaded"
+      });
+    }
+  });
+};
+
+export default dashboardRoutes;
