@@ -1,3 +1,4 @@
+
 import Fastify from "fastify";
 import jwt from "@fastify/jwt";
 import rateLimit from "@fastify/rate-limit";
@@ -5,6 +6,7 @@ import rateLimit from "@fastify/rate-limit";
 import paymentIntentRoutes from "./modules/payment-intents/routes.js";
 import customerRoutes from "./modules/customers/routes.js";
 import apiKeyRoutes from "./modules/api-keys/routes.js";
+import dashboardRoutes from "./modules/dashboard/routes.js";
 import { config } from "./config.js";
 import { pool } from "./db/pool.js";
 import { createHealthResponse } from "./modules/health/health.js";
@@ -54,6 +56,11 @@ app.get("/health", async (_request, reply) => {
 // Merchant authentication routes.
 app.register(authRoutes, {
   prefix: "/v1/auth"
+});
+
+// Merchant dashboard routes.
+app.register(dashboardRoutes, {
+  prefix: "/v1/dashboard"
 });
 
 // Merchant API key management routes.
