@@ -183,6 +183,58 @@ const authRoutes: FastifyPluginAsync = async (app) => {
       expiresIn: 900
     });
   });
+
+  // Retrieve the authenticated user's merchant account.
+  app.get("/me", async (request, reply) => {
+    try {
+      const token = await request.jwtVerify<{
+        sub: string;
+        merchantId: string;
+      }>();
+
+      const result = await pool.query(
+        `SELECT
+          u.id AS user_id,
+          u.email,
+          u.role,
+          m.id AS merchant_id,
+          m.name AS merchant_name,
+          m.status AS merchant_status
+         FROM merchant_users u
+         JOIN merchants m ON m.id = u.merchant_id
+         WHERE u.id = $1
+           AND m.id = $2
+           AND u.status = 'active'
+         LIMIT 1`,
+        [token.sub, token.merchantId]
+      );
+
+      const account = result.rows[0];
+
+      if (!account || ["suspended", "closed"].includes(account.merchant_status)) {
+        return reply.code(404).send({
+          error: "Merchant account not found or unavailable"
+        });
+      }
+
+      return reply.send({
+        user: {
+          id: account.user_id,
+          email: account.email,
+          role: account.role
+        },
+        merchant: {
+          id: account.merchant_id,
+          name: account.merchant_name,
+          status: account.merchant_status
+        }
+      });
+    } catch {
+      return reply.code(401).send({
+        error: "Authentication required"
+      });
+    }
+  });
 };
 
 export default authRoutes;
