@@ -60,7 +60,7 @@ const authRoutes: FastifyPluginAsync = async (app) => {
           merchantId,
           role: user.rows[0].role
         },
-        { expiresIn: "15m" }
+        { expiresIn: "7d" }
       );
 
       return reply.code(201).send({
@@ -75,7 +75,7 @@ const authRoutes: FastifyPluginAsync = async (app) => {
         },
         accessToken: token,
         tokenType: "Bearer",
-        expiresIn: 900
+        expiresIn: 604800
       });
     } catch (error) {
       await client.query("ROLLBACK");
@@ -165,7 +165,7 @@ const authRoutes: FastifyPluginAsync = async (app) => {
         merchantId: user.merchant_id,
         role: user.role
       },
-      { expiresIn: "15m" }
+      { expiresIn: "7d" }
     );
 
     return reply.send({
@@ -180,7 +180,7 @@ const authRoutes: FastifyPluginAsync = async (app) => {
       },
       accessToken: token,
       tokenType: "Bearer",
-      expiresIn: 900
+      expiresIn: 604800
     });
   });
 
