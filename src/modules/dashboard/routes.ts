@@ -1,4 +1,3 @@
-
 import type { FastifyPluginAsync } from "fastify";
 import { pool } from "../../db/pool.js";
 
@@ -105,6 +104,158 @@ const dashboardRoutes: FastifyPluginAsync = async (app) => {
 
       return reply.code(500).send({
         error: "Dashboard data could not be loaded"
+      });
+    }
+  });
+
+  app.get<{
+    Querystring: {
+      page?: string;
+      limit?: string;
+      status?: string;
+      search?: string;
+    };
+  }>("/payments", async (request, reply) => {
+    let token: {
+      sub: string;
+      merchantId: string;
+    };
+
+    try {
+      token = await request.jwtVerify<{
+        sub: string;
+        merchantId: string;
+      }>();
+    } catch {
+      return reply.code(401).send({
+        error: "Authentication required"
+      });
+    }
+
+    try {
+      const accountResult = await pool.query(
+        `SELECT 1
+         FROM merchant_users u
+         JOIN merchants m ON m.id = u.merchant_id
+         WHERE u.id = $1
+           AND m.id = $2
+           AND u.status = 'active'
+           AND m.status NOT IN ('suspended', 'closed')
+         LIMIT 1`,
+        [token.sub, token.merchantId]
+      );
+
+      if (accountResult.rowCount === 0) {
+        return reply.code(401).send({
+          error: "Merchant account is unavailable"
+        });
+      }
+
+      const page = Math.max(
+        1,
+        Math.floor(Number(request.query.page) || 1)
+      );
+
+      const limit = Math.min(
+        100,
+        Math.max(
+          1,
+          Math.floor(Number(request.query.limit) || 20)
+        )
+      );
+
+      const offset = (page - 1) * limit;
+
+      const allowedStatuses = [
+        "requires_payment_method",
+        "requires_confirmation",
+        "processing",
+        "requires_action",
+        "succeeded",
+        "cancelled",
+        "failed"
+      ];
+
+      const status = request.query.status?.trim();
+
+      if (status && !allowedStatuses.includes(status)) {
+        return reply.code(400).send({
+          error: "Invalid payment status"
+        });
+      }
+
+      const search = request.query.search?.trim() || null;
+
+      const values = [
+        token.merchantId,
+        status || null,
+        search ? `%${search}%` : null
+      ];
+
+      const whereClause = `
+        WHERE p.merchant_id = $1
+          AND p.mode = 'test'
+          AND ($2::text IS NULL OR p.status = $2)
+          AND (
+            $3::text IS NULL
+            OR p.id::text ILIKE $3
+            OR COALESCE(c.name, '') ILIKE $3
+            OR COALESCE(c.email, '') ILIKE $3
+          )
+      `;
+
+      const [paymentsResult, countResult] = await Promise.all([
+        pool.query(
+          `SELECT
+             p.id,
+             p.amount::text AS amount,
+             p.currency,
+             p.status,
+             p.description,
+             p.customer_id AS "customerId",
+             c.name AS "customerName",
+             c.email AS "customerEmail",
+             p.created_at AS "createdAt",
+             p.updated_at AS "updatedAt"
+           FROM payment_intents p
+           LEFT JOIN customers c
+             ON c.id = p.customer_id
+            AND c.merchant_id = p.merchant_id
+           ${whereClause}
+           ORDER BY p.created_at DESC
+           LIMIT $4
+           OFFSET $5`,
+          [...values, limit, offset]
+        ),
+
+        pool.query(
+          `SELECT COUNT(*)::int AS total
+           FROM payment_intents p
+           LEFT JOIN customers c
+             ON c.id = p.customer_id
+            AND c.merchant_id = p.merchant_id
+           ${whereClause}`,
+          values
+        )
+      ]);
+
+      const total = countResult.rows[0].total;
+
+      return reply.send({
+        mode: "test",
+        payments: paymentsResult.rows,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit)
+        }
+      });
+    } catch (error) {
+      request.log.error(error);
+
+      return reply.code(500).send({
+        error: "Payments could not be loaded"
       });
     }
   });
