@@ -21,7 +21,14 @@ const envSchema = z.object({
 
   API_KEY_PEPPER: z
     .string()
-    .min(32, "API_KEY_PEPPER must contain at least 32 characters")
+    .min(32, "API_KEY_PEPPER must contain at least 32 characters"),
+
+  WEBHOOK_ENCRYPTION_KEY: z
+    .string()
+    .regex(
+      /^[a-fA-F0-9]{64}$/,
+      "WEBHOOK_ENCRYPTION_KEY must be exactly 64 hexadecimal characters"
+    )
 });
 
 const result = envSchema.safeParse(process.env);
@@ -38,5 +45,9 @@ export const config = Object.freeze({
   databaseUrl: result.data.DATABASE_URL,
   databaseSsl: result.data.DATABASE_SSL === "true",
   jwtSecret: result.data.JWT_SECRET,
-  apiKeyPepper: result.data.API_KEY_PEPPER
+  apiKeyPepper: result.data.API_KEY_PEPPER,
+  webhookEncryptionKey: Buffer.from(
+    result.data.WEBHOOK_ENCRYPTION_KEY,
+    "hex"
+  )
 });
